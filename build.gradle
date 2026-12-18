@@ -1,0 +1,29 @@
+buildscript { repositories { google(); mavenCentral() }; dependencies { classpath 'com.android.tools.build:gradle:9.2.1' } }
+apply plugin: 'com.android.application'
+android {
+    namespace 'ph.sarisync.store'
+    compileSdk 35
+    defaultConfig {
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+    sourceSets.main.assets.srcDir 'build/web'
+}
+tasks.register('copyWeb', Copy) {
+    from 'index.html'
+    into 'build/web'
+}
+preBuild.dependsOn copyWeb
+
+repositories { google(); mavenCentral() }
+if (System.getenv('SARI_KEY')) {
+    android.signingConfigs.create('localRelease') {
+        storeFile file(System.getenv('SARI_KEY'))
+        storePassword System.getenv('SARI_PASS')
+        keyAlias 'sarisync'
+        keyPassword System.getenv('SARI_PASS')
+    }
+    android.buildTypes.release.signingConfig = android.signingConfigs.localRelease
+}

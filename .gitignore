@@ -1,0 +1,9 @@
+.gradle/
+build/
+local.properties
+node_modules/
+*.p12
+*.keystore
+*.apk
+*.aab
+*-log.txt

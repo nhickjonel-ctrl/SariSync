@@ -1,0 +1,171 @@
+﻿<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#104c40">
+<title>SariSync</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:860px;background:#f6f6ef;color:#163d34;font:16px system-ui;padding:22px 16px 125px}
+header,.row,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:7px}
+header{font-weight:850;font-size:25px;letter-spacing:-1px}
+small{display:block;font-size:13px;color:#587169;font-weight:500;letter-spacing:0}
+.logo{background:#ffbf54;border-radius:12px;padding:7px;vertical-align:middle;margin-right:8px}
+section{background:#104c40;color:white;padding:22px;border-radius:22px;margin:22px 0;background-image:radial-gradient(circle at 95% 130%,transparent 80px,#ffffff13 81px 105px,transparent 106px 128px,#ffffff10 129px 154px,transparent 155px)}
+section strong{font-size:34px;display:block;margin:4px 0 18px}
+section .row{justify-content:flex-start;gap:24px;color:#ffe2a3;font-size:14px}
+button,input{font:inherit;color:inherit;border:0;border-radius:13px;padding:12px}
+button{cursor:pointer;font-weight:700;background:#dfede4;touch-action:manipulation}
+button:disabled{opacity:.48;cursor:default}
+.primary,nav .active{background:#104c40;color:white}
+nav{background:white;border-radius:16px;padding:5px;gap:3px}
+nav button{flex:auto;background:white;padding:12px 4px;font-size:15px}
+input{width:100%;background:white;border:1px solid #dbe1d9;margin:6px 0 12px}
+.line{padding:14px 0;border-bottom:1px solid #dde2d9}
+.line b{flex:1;overflow-wrap:anywhere}
+.line small{margin-top:4px}
+.warn{color:#ab461f}
+h2{font-size:21px}
+footer{position:fixed;bottom:0;left:0;width:100%;padding:12px 16px 22px;background:#f6f6ef}
+footer button{width:100%;max-width:828px;margin:auto;background:#ffbf54;padding:18px}
+dialog{width:min(94%,450px);border:0;border-radius:22px;padding:22px;color:inherit}
+dialog::backdrop{background:#092c26aa}
+.empty{text-align:center;padding:32px 10px}
+@media(max-width:390px){.line{font-size:14px}.line button{padding:12px 9px}nav button{font-size:14px}} </style>
+<header><span><svg class="logo" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10v11h18V10M4 3h16l3 7q-3 5-7 0-4 5-8 0-4 5-7 0zM9 21v-6h6v6"/></svg>SariSync</span><small>● On this device</small></header>
+<section id="stats"></section>
+<nav><button>Sell</button><button>Inventory</button><button>Sales</button><button>Utang</button></nav>
+<main></main><footer></footer><dialog></dialog>
+<script>
+const $=s=>document.querySelector(s), modal=$('dialog')
+let db=JSON.parse(localStorage.getItem('sari-v1')||'{"items":[],"sales":[]}'),cart={},tab=0
+const money=n=>'₱'+(n/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2})
+const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+function save(next){
+ try{localStorage.setItem('sari-v1',JSON.stringify(next))}
+ catch{alert('Unable to save. Check device storage.');return false}
+ db=next;return true
+}
+db.payments??=[]
+function render(){
+ const today=db.sales.filter(s=>new Date(s.time).toDateString()===new Date().toDateString())
+ $('#stats').innerHTML='Sales today<strong>'+money(today.reduce((n,s)=>n+s.total,0))+'</strong><div class="row"><span>'+today.length+' transaction'+(today.length===1?'':'s')+'</span><span>'+db.items.filter(p=>p.stock<=5).length+' low stock</span></div>'
+ document.querySelectorAll('nav button').forEach((b,i)=>{b.classList.toggle('active',i===tab);b.onclick=()=>{tab=i;render()}})
+ $('main').innerHTML='<div class="row"><h2>'+['Products','Inventory','Sales history','Utang'][tab]+'</h2>'+(tab===1?'<button onclick="edit()">+ Product</button>':'')+'</div>'+(tab<2&&db.items.length?'<input type="search" placeholder="Search products" oninput="list()">':'')+'<div id="list"></div>'
+ list()
+}
+function list(){
+ if(tab>=2){backupAndReports();return}
+ const q=$('main input')?.value.toLowerCase()||''
+ $('#list').innerHTML=
+ db.items.map((p,i)=>!p.name.toLowerCase().includes(q)?'':'<div class="line"><b>'+esc(p.name)+'<small class="'+(p.stock<=5?'warn':'')+'">'+p.stock+' left'+(p.stock<=5?' · Low stock':'')+'</small></b>'+money(p.price)+(tab===1?'<button onclick="edit('+i+')">Edit</button>':controls(i))+'</div>').join('')||(db.items.length?'No matches.':'<div class="empty"><h3>Stock your shelves</h3><p>Add your first product to start selling.</p><button class="primary" onclick="edit()">+ Add product</button> <button onclick="samples()">Use samples</button></div>')
+ const lines=basket()
+ $('footer').innerHTML=tab===0&&lines.length?'<button class="row" onclick="checkout()">Review cart · '+lines.reduce((n,l)=>n+l.qty,0)+'<span>'+money(sum(lines))+' →</span></button>':''
+}
+function controls(i){
+ const n=cart[i]||0
+ return (n?'<button onclick="change('+i+',-1)">−</button>'+n:'')+'<button onclick="change('+i+',1)" '+(n>=db.items[i].stock?'disabled':'')+'>+</button>'
+}
+function change(i,d){cart[i]=(cart[i]||0)+d;list()}
+function samples(){
+ if(save({...db,items:[['Instant noodles',1600,12],['Coffee sachet',850,24],['Bottled water',1500,5],['Laundry soap',2000,10]].map(([name,price,stock])=>({name,price,stock}))}))render()
+}
+function edit(i=db.items.length){
+ const p=db.items[i]
+ modal.innerHTML='<form><h2>'+(p?'Edit':'Add')+' product</h2><label>Product name<input name="product" maxlength="70" required value="'+esc(p?.name||'')+'"></label><label>Selling price (₱)<input name="price" type="number" required min=".01" max="999999" step=".01" value="'+(p?p.price/100:'')+'"></label><label>Units in stock<input name="stock" type="number" required min="'+(cart[i]||0)+'" max="999999" value="'+(p?.stock??'')+'"></label><div class="row"><button type="button" onclick="modal.close()">Cancel</button><button class="primary">Save product</button></div></form>'
+ modal.showModal()
+ $('form').onsubmit=e=>{
+ e.preventDefault()
+ const f=e.target.elements,name=f.product.value.trim(),items=db.items.slice()
+ if(!name||items.some((a,j)=>i!==j&&a.name.toLowerCase()===name.toLowerCase()))return alert('Enter a unique product name.')
+ items[i]={name,price:Math.round(f.price.value*100),stock:+f.stock.value}
+ if(save({...db,items})){modal.close();render()}
+ }
+}
+function basket(){return db.items.flatMap((p,i)=>cart[i]?[{name:p.name,price:p.price,qty:cart[i]}]:[])}
+function sum(lines){return lines.reduce((n,l)=>n+l.price*l.qty,0)}
+function checkout(){
+ const lines=basket(),total=sum(lines)
+ modal.innerHTML='<h2>Review sale</h2>'+lines.map(l=>'<div class="line"><b>'+esc(l.name)+' × '+l.qty+'</b>'+money(l.qty*l.price)+'</div>').join('')+'<h2>Total '+money(total)+'</h2><label>Customer for utang<input id="customer" maxlength="70" placeholder="Leave blank for cash"></label><div class="row"><button onclick="modal.close()">Back</button><button class="primary" id="pay">Confirm sale</button></div>'
+ modal.showModal()
+ $('#pay').onclick=()=>{
+ const customer=document.querySelector("#customer").value.trim()
+ if(customer&&!confirm('Charge '+money(total)+' to '+customer+'?'))return
+ const items=db.items.map((p,i)=>({...p,stock:p.stock-(cart[i]||0)}))
+ if(save({...db,items,sales:[{customer,time:Date.now(),lines,total},...db.sales]})){cart={};modal.close();render()}
+ }
+}
+function accounts(data){
+ const balances=new Map()
+ function post(name,amount){
+  const key=name.toLowerCase()
+  const account=balances.get(key)||{name,due:0}
+  account.due+=amount
+  balances.set(key,account)
+ }
+ for(const sale of data.sales)if(sale.customer)post(sale.customer,sale.total)
+ for(const p of data.payments)post(p.name,-p.amount)
+ return [...balances.values()]
+}
+function collect(i){
+ const a=accounts(db)[i]
+ modal.innerHTML='<form><h2>'+esc(a.name)+'</h2><label>Payment (₱)<input required type="number" min="0.01" step="0.01" max="'+a.due/100+'" value="'+a.due/100+'"></label><div class="row"><button type="button" onclick="modal.close()">Cancel</button><button class="primary">Record payment</button></div></form>'
+ modal.showModal()
+ $('form').onsubmit=e=>{
+  e.preventDefault()
+  const amount=Math.round(100*$('form input').value)
+  if(save({...db,payments:[{name:a.name,amount,time:Date.now()},...db.payments]})){modal.close();render()}
+ }
+}
+function backupAndReports(){
+ $('footer').innerHTML=''
+ const target=$('#list')
+ if(tab===3){
+  const all=accounts(db)
+  target.innerHTML='<b>Outstanding · '+money(all.reduce((n,a)=>n+a.due,0))+'</b>'+all.map((a,i)=>a.due?'<div class="line"><b>'+esc(a.name)+'</b>'+money(a.due)+'<button onclick="collect('+i+')">Collect</button></div>':'').join('')+'<p><small>Enter a customer at checkout to record utang. Use a unique name per customer.</small></p><h3>Repayments</h3>'+db.payments.map(p=>'<div class="line"><b>'+esc(p.name)+'<small>'+new Date(p.time).toLocaleString()+'</small></b>'+money(p.amount)+'</div>').join('')
+  return
+ }
+ target.innerHTML='<label>Filter by day<input type="date" onchange="report(this.value)"></label><div id="report"></div><h3>Store backup</h3><p><small>Backups contain customer names and balances. Keep the file private.</small></p><button onclick="backup()">Export</button> <button onclick="document.querySelector(&quot;#file&quot;).click()">Restore</button><input hidden type="file" id="file" onchange="restore(this.files[0])"><div id="history"></div>'
+ report('')
+}
+function report(day){
+ const matches=p=>!day||new Date(p.time).toDateString()===new Date(day+'T12:00').toDateString()
+ const sales=db.sales.filter(matches)
+ const cash=sales.reduce((n,s)=>n+(s.customer?0:s.total),0)
+ const credit=sales.reduce((n,s)=>n+(s.customer?s.total:0),0)
+ const paid=db.payments.filter(matches).reduce((n,p)=>n+p.amount,0)
+ $('#report').innerHTML='<b>Total sales · '+money(cash+credit)+'</b><p>Cash sales '+money(cash)+' · Utang '+money(credit)+'</p><p>Repayments '+money(paid)+'<br>Cash received '+money(cash+paid)+'</p>'
+ $('#history').innerHTML=sales.map(s=>'<div class="line"><b>'+(s.customer?'Utang · '+esc(s.customer):'Cash')+'<small>'+new Date(s.time).toLocaleString('en-PH')+'<br>'+s.lines.map(l=>esc(l.name)+' × '+l.qty).join(', ')+'</small></b>'+money(s.total)+'</div>').join('')||'<p>No sales yet.</p>'
+}
+function backup(){
+ const data=JSON.stringify(db)
+ if(window.StoreFiles)return StoreFiles.backup(data)
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([data],{type:'application/json'}))
+ link.download='SariSync-'+Date.now()+'.json'
+ link.click()
+ setTimeout(()=>URL.revokeObjectURL(link.href),10000)
+}
+async function restore(file){
+ if(!file)return
+ try{
+  const data=JSON.parse(await file.text())
+  const name=s=>typeof s==='string'&&s.trim()&&s.length<=70
+  const positive=n=>Number.isSafeInteger(n)&&n>0
+  const product=p=>name(p.name)&&positive(p.price)&&p.price<=99999900
+  if(!data.items.every(p=>product(p)&&Number.isInteger(p.stock)&&p.stock>=0&&p.stock<=999999)
+   ||!data.sales.every(s=>positive(s.time)&&(!s.customer||name(s.customer))&&positive(s.total)&&s.lines.every(l=>product(l)&&positive(l.qty))&&sum(s.lines)===s.total)
+   ||!data.payments.every(p=>positive(p.amount)&&name(p.name)&&positive(p.time))
+   ||accounts(data).some(a=>a.due<0))throw Error()
+  if(confirm('Replace all current records with '+data.items.length+' products and '+data.sales.length+' sales?')&&save(data)){cart={};render()}
+ }catch{alert('Unable to read a valid SariSync backup.')}
+}
+window.onstorage=e=>{if(e.key==='sari-v1')location.reload()}
+render()
+if(!window.StoreFiles&&location.protocol!=='file:'&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js')
+</script>
+</html>
+
+
+
+
