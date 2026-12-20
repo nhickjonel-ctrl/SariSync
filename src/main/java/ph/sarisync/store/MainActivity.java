@@ -12,6 +12,49 @@ public class MainActivity extends Activity {
     private WebView web;
     private String pending;
     private ValueCallback<android.net.Uri[]> picker;
+    private static final int TAKE_PHOTO=4;
+    private File capture;
+    private android.net.Uri output;
+
+    private void finishPhoto(boolean success){
+        if(output!=null) revokeUriPermission(output,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        if(picker!=null){
+            picker.onReceiveValue(success && capture!=null && capture.length()>0
+                ? new android.net.Uri[]{output} : null);
+            picker=null;
+        }
+        output=null;
+        if(!success && capture!=null) capture.delete();
+    }
+
+    private void takePhoto(){
+        if(picker==null)return;
+        try{
+            File dir=new File(getCacheDir(),"capture");
+            if(!dir.isDirectory() && !dir.mkdirs()) throw new IOException();
+            capture=File.createTempFile("product-", ".jpg",dir);
+            output=androidx.core.content.FileProvider.getUriForFile(this,getPackageName()+".photos",capture);
+            Intent camera=new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                .putExtra(android.provider.MediaStore.EXTRA_OUTPUT,output)
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            camera.setClipData(android.content.ClipData.newRawUri("Product photo",output));
+            startActivityForResult(camera,TAKE_PHOTO);
+        }catch(IOException | RuntimeException error){
+            finishPhoto(false);
+            Toast.makeText(this,"Camera unavailable. Choose a gallery picture instead.",Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(request,permissions,results);
+        if(request==TAKE_PHOTO){
+            if(results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)takePhoto();
+            else{
+                finishPhoto(false);
+                Toast.makeText(this,"Allow camera access or choose a gallery picture.",Toast.LENGTH_LONG).show();
+            }
+        }
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -25,7 +68,7 @@ public class MainActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString()+" SariSync/1.2.0 (github.com/nhickjonel-ctrl/SariSync)");
+        settings.setUserAgentString(settings.getUserAgentString()+" SariSync/1.2.1 (github.com/nhickjonel-ctrl/SariSync)");
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         web.setWebViewClient(new WebViewClient(){
@@ -35,11 +78,21 @@ public class MainActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView view,ValueCallback<android.net.Uri[]> cb,FileChooserParams params){
                 if(picker!=null) picker.onReceiveValue(null);
                 picker=cb;
+                if(params.isCaptureEnabled()){
+                    if(checkSelfPermission(android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED)takePhoto();
+                    else requestPermissions(new String[]{android.Manifest.permission.CAMERA},TAKE_PHOTO);
+                    return true;
+                }
                 startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(java.util.Arrays.asList(params.getAcceptTypes()).contains("image/*") ? "image/*" : "*/*").addCategory(Intent.CATEGORY_OPENABLE),2);
                 return true;
             }
         });
         web.addJavascriptInterface(new Object(){
+            @JavascriptInterface public void photoLoaded(){
+                runOnUiThread(()->{
+                    if(output==null && capture!=null){capture.delete();capture=null;}
+                });
+            }
             @JavascriptInterface public void scan(){
                 runOnUiThread(()->{
                     Intent intent=new Intent(MainActivity.this,com.journeyapps.barcodescanner.CaptureActivity.class)
@@ -68,6 +121,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==TAKE_PHOTO){
+            finishPhoto(result==RESULT_OK);
+            return;
+        }
         if(request==3){
             String code=result==RESULT_OK && data!=null ? data.getStringExtra("SCAN_RESULT") : null;
             web.evaluateJavascript("scanned("+org.json.JSONObject.quote(code)+")",null);

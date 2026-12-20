@@ -306,6 +306,13 @@ function edit(i=db.items.length,baseIndex,scannedCode=''){
  modal.innerHTML=`<form><h2>${old?'Edit':'Add'} ${base?'variation':'product'}</h2>
  <div class="row"><label>Barcode number<input name="barcode" inputmode="numeric" maxlength="64" autocomplete="off" value="${esc(p.barcode||scannedCode)}"></label><button type="button" onclick="scan(this.form.elements.barcode)">Scan</button></div>
  <small id="lookup" role="status"></small>
+ <small>Product picture${base?' · defaults to main photo':''}</small>
+ <div class="row" style="margin:8px 0 14px">
+ <button type="button" onclick="this.form.elements.camera.click()">Take photo</button>
+ <button type="button" onclick="this.form.elements.gallery.click()">Gallery</button>
+ </div>
+ <input hidden type="file" name="camera" accept="image/*" capture="environment">
+ <input hidden type="file" name="gallery" accept="image/*">
  <div id="preview">${photo(old||base||{})?thumb(old||base):''}</div>
  <div id="crop" hidden><canvas width="640" height="640"></canvas><details><summary>Adjust crop</summary>
  ${['Zoom','Horizontal','Vertical'].map((l,j)=>`<label>${l}<input type="range" min="${j?0:1}" max="${j?100:4}" step=".01" value="${j?50:1}"></label>`).join('')}</details></div>
@@ -316,14 +323,13 @@ function edit(i=db.items.length,baseIndex,scannedCode=''){
  ${field('attrs','Custom attributes',p.attrs,'placeholder="Brand, material, etc."')}
  <div class="row">${field('price','Price per unit (₱)',p.price?p.price/100:'','type="number" inputmode="decimal" required min=".01" max="999999" step=".01"')}
  ${field('stock','Stock quantity',p.stock??'','type="number" inputmode="decimal" required max="999999" min="'+(cart[i]||0)+'"')}</div>
- <label>Product picture${base?' · defaults to main photo':''}<input type="file" accept="image/*"></label>
  ${base?.photo?'<button type="button" id="inherit">Use main photo</button>':''}
  <div class="row"><button type="button" onclick="modal.close()">Cancel</button><button class="primary">Save product</button></div></form>`
  modal.showModal()
  modal.scrollTop=0
  if(scannedCode)document.activeElement.blur()
  loadPhotos(modal)
- const form=$('form'),f=form.elements,canvas=$('canvas'),picker=$('form [type=file]'),submit=$('form .primary')
+ const form=$('form'),f=form.elements,canvas=$('canvas'),submit=$('form .primary')
  f.unit.onchange=()=>f.stock.step=step({unit:f.unit.value})
  f.unit.onchange()
  let image,key=p.photo
@@ -406,11 +412,12 @@ function edit(i=db.items.length,baseIndex,scannedCode=''){
  f.barcode.onchange=identify
  f.barcode.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();f.barcode.blur()}}
  if(scannedCode)identify()
- picker.onchange=async()=>{
+ f.camera.onchange=f.gallery.onchange=async e=>{
+  const picker=e.target
   const file=picker.files[0]
   if(!file)return
   manualPhoto=true
-  submit.disabled=picker.disabled=true
+  submit.disabled=f.camera.disabled=f.gallery.disabled=true
   const url=URL.createObjectURL(file)
   try{
    const img=new Image()
@@ -423,7 +430,12 @@ function edit(i=db.items.length,baseIndex,scannedCode=''){
    $('#preview').hidden=true
    $('#crop').hidden=false
   }catch{alert('Choose a readable image.')}
-  finally{URL.revokeObjectURL(url);submit.disabled=picker.disabled=false;picker.value=''}
+  finally{
+   URL.revokeObjectURL(url)
+   submit.disabled=f.camera.disabled=f.gallery.disabled=false
+   picker.value=''
+   if(picker===f.camera)window.StoreFiles?.photoLoaded?.()
+  }
  }
  if($('#inherit'))$('#inherit').onclick=()=>{
   image=key=undefined

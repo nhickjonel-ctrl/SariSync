@@ -27,7 +27,14 @@ await p.getByText('Inventory',{exact:true}).click()
 await p.getByText('+ Product').click()
 for(const [n,v] of Object.entries({product:'Rice',price:'55',stock:'20'}))await p.fill('[name='+n+']',v)
 await p.selectOption('[name=unit]','kg')
-await p.setInputFiles('form [type=file]',{name:'rice.png',mimeType:'image/png',buffer:await p.screenshot()})
+for(const [button,name] of [['Gallery','gallery'],['Take photo','camera']]){
+ const choose=p.waitForEvent('filechooser')
+ await p.getByText(button,{exact:true}).click()
+ const dialog=await choose
+ require('node:assert').equal(await dialog.element().getAttribute('name'),name)
+ await dialog.setFiles({name:'rice.png',mimeType:'image/png',buffer:await p.screenshot()})
+ await p.waitForSelector('form .primary:enabled')
+}
 await p.waitForSelector('canvas')
 await p.click('form .primary')
 await p.locator('main').getByText('Rice').waitFor()
