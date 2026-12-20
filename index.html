@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -31,7 +31,30 @@ footer button{width:100%;max-width:828px;margin:auto;background:#ffbf54;padding:
 dialog{width:min(94%,450px);border:0;border-radius:22px;padding:22px;color:inherit}
 dialog::backdrop{background:#092c26aa}
 .empty{text-align:center;padding:32px 10px}
-@media(max-width:390px){.line{font-size:14px}.line button{padding:12px 9px}nav button{font-size:14px}} </style>
+@media(max-width:390px){.line{font-size:14px}.line button{padding:12px 9px}nav button{font-size:14px}} select{font:inherit;padding:11px;border-radius:12px;background:white;color:inherit;border:1px solid #dbe1d9;display:block;margin:6px 0 12px}
+.views,.actions,article,.details{display:flex;align-items:center;gap:6px}
+.views{justify-content:flex-end;margin-bottom:10px}
+.views button{padding:8px 16px}
+[aria-pressed=true]{background:#104c40;color:white}
+article{border-bottom:1px solid #dde2d9;padding:9px 0}
+.details{flex:1;min-width:0;background:transparent;padding:0;text-align:left;overflow-wrap:anywhere;gap:10px}
+.details span{min-width:0}
+img,.initial,canvas{width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px}
+.initial{display:grid;place-items:center;background:#ffdfaa;font-size:24px}
+article img,article .initial{width:58px;height:58px;flex:none}
+.badge{margin:5px 0;color:#176345;font-weight:750}
+.badge.warn{color:#ab381b}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.grid article{background:white;border-radius:18px;padding:10px;flex-direction:column}
+.grid .details{display:block;width:100%}
+.grid img,.grid .initial{width:100%;height:auto;margin-bottom:8px}
+.grid .actions{flex-wrap:wrap;justify-content:center}
+@media(min-width:600px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+dialog{overflow-wrap:anywhere;max-height:90vh}
+dialog img,canvas{display:block;max-width:300px;margin:auto;height:auto}
+.sibling{width:100%;margin-top:8px}
+@media(prefers-reduced-motion:no-preference){button{transition:transform .15s}button:active{transform:scale(.96)}dialog[open]{animation:appear .16s ease-out}@keyframes appear{from{opacity:0;transform:translateY(10px)}}}
+</style>
 <header><span><svg class="logo" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10v11h18V10M4 3h16l3 7q-3 5-7 0-4 5-8 0-4 5-7 0zM9 21v-6h6v6"/></svg>SariSync</span><small>● On this device</small></header>
 <section id="stats"></section>
 <nav><button>Sell</button><button>Inventory</button><button>Sales</button><button>Utang</button></nav>
@@ -42,7 +65,7 @@ let db=JSON.parse(localStorage.getItem('sari-v1')||'{"items":[],"sales":[]}'),ca
 const money=n=>'₱'+(n/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2})
 const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 function save(next){
- try{localStorage.setItem('sari-v1',JSON.stringify(next))}
+ try{localStorage.setItem('sari-v1',JSON.stringify({...next,schema:2}))}
  catch{alert('Unable to save. Check device storage.');return false}
  db=next;return true
 }
@@ -54,44 +77,211 @@ function render(){
  $('main').innerHTML='<div class="row"><h2>'+['Products','Inventory','Sales history','Utang'][tab]+'</h2>'+(tab===1?'<button onclick="edit()">+ Product</button>':'')+'</div>'+(tab<2&&db.items.length?'<input type="search" placeholder="Search products" oninput="list()">':'')+'<div id="list"></div>'
  list()
 }
+const units=['pc','g','kg','pack','bottle','box','sachet','mL','L']
+const unit=p=>p.unit||'pc'
+const step=p=>['kg','L'].includes(unit(p))?.001:1
+const validQty=(p,n)=>Number.isFinite(n)&&n>=0&&n<=999999&&+(n.toFixed(step(p)===1?0:3))===n
+const title=p=>[p.name,p.variant,p.size,p.attrs].filter(Boolean).join(' · ')
+const parent=p=>p.parent?db.items.find(a=>a.id===p.parent):p
+const photo=p=>p.photo||parent(p)?.photo
+const uid=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),v=>v.toString(16).padStart(8,'0')).join('')
+const pictures=new Promise((resolve,reject)=>{
+ const r=indexedDB.open('sarisync-images',1)
+ r.onupgradeneeded=()=>r.result.createObjectStore('photos')
+ r.onsuccess=()=>resolve(r.result)
+ r.onerror=()=>reject(r.error)
+})
+async function picture(key,value){
+ const conn=await pictures
+ return new Promise((resolve,reject)=>{
+  const tx=conn.transaction('photos',value===undefined?'readonly':'readwrite'),store=tx.objectStore('photos')
+  const req=value===undefined?store.get(key):value===null?store.delete(key):store.add(value,key)
+  tx.oncomplete=()=>resolve(req.result)
+  tx.onabort=()=>reject(tx.error)
+ })
+}
+const observer=new IntersectionObserver(entries=>{
+ for(const {target,isIntersecting} of entries)if(isIntersecting){
+  observer.unobserve(target)
+  picture(target.dataset.key).then(src=>{if(src)target.src=src}).catch(()=>target.alt='Photo unavailable')
+ }
+},{rootMargin:'150px'})
+function thumb(p){
+ return photo(p)?`<img data-key="${photo(p)}" alt="${esc(p.name)}">`:`<span class="initial">${esc(p.name[0])}</span>`
+}
+function loadPhotos(root){root.querySelectorAll('img[data-key]').forEach(el=>observer.observe(el))}
+let grid=localStorage.getItem('sari-grid')==='1'
+function view(value){
+ grid=value
+ list()
+ try{localStorage.setItem('sari-grid',grid?'1':'0')}catch{}
+}
+function stockStatus(p){
+ return `<small class="badge ${p.stock<=5?'warn':''}">${p.stock} ${unit(p)} · ${!p.stock?'Out of stock':p.stock<=5?'Low stock':'In stock'}</small>`
+}
 function list(){
+ observer.disconnect()
  if(tab>=2){backupAndReports();return}
- const q=$('main input')?.value.toLowerCase()||''
- $('#list').innerHTML=
- db.items.map((p,i)=>!p.name.toLowerCase().includes(q)?'':'<div class="line"><b>'+esc(p.name)+'<small class="'+(p.stock<=5?'warn':'')+'">'+p.stock+' left'+(p.stock<=5?' · Low stock':'')+'</small></b>'+money(p.price)+(tab===1?'<button onclick="edit('+i+')">Edit</button>':controls(i))+'</div>').join('')||(db.items.length?'No matches.':'<div class="empty"><h3>Stock your shelves</h3><p>Add your first product to start selling.</p><button class="primary" onclick="edit()">+ Add product</button> <button onclick="samples()">Use samples</button></div>')
+ const q=$('main input')?.value.trim().toLowerCase()||''
+ const cards=db.items.map((p,i)=>!(title(p)+' '+unit(p)).toLowerCase().includes(q)?'':`
+ <article>
+ <button class="details" onclick="details(${i})">${thumb(p)}
+ <span>${esc(title(p))}${stockStatus(p)}<strong>${money(p.price)} / ${unit(p)}</strong></span></button>
+ <div class="actions">${tab===1?`<button onclick="edit(${i})">Edit</button>`:controls(i)}</div>
+ </article>`).join('')
+ $('#list').innerHTML=db.items.length?`<div class="views"><button aria-pressed="${!grid}" onclick="view(false)">List</button><button aria-pressed="${grid}" onclick="view(true)">Grid</button></div><div class="${grid?'grid':''}">${cards||'No matches.'}</div>`:
+ '<div class="empty"><h3>Stock your shelves</h3><p>Add your first product to start selling.</p><button class="primary" onclick="edit()">+ Add product</button> <button onclick="samples()">Use samples</button></div>'
+ loadPhotos($('#list'))
  const lines=basket()
- $('footer').innerHTML=tab===0&&lines.length?'<button class="row" onclick="checkout()">Review cart · '+lines.reduce((n,l)=>n+l.qty,0)+'<span>'+money(sum(lines))+' →</span></button>':''
+ $('footer').innerHTML=tab===0&&lines.length?'<button class="row" onclick="checkout()">Review cart · '+(lines.every(l=>l.unit==='pc')?lines.reduce((n,l)=>n+l.qty,0):lines.length+' lines')+'<span>'+money(sum(lines))+' →</span></button>':''
+}
+function details(i){
+ const p=db.items[i],base=parent(p)
+ modal.innerHTML=`<button style="float:right" onclick="modal.close()">Close</button><h2>${esc(title(p))}</h2>${thumb(p)}${stockStatus(p)}
+ <h3>${money(p.price)} / ${unit(p)}</h3>
+ <button onclick="edit(${i})">Edit</button> <button class="primary" onclick="edit(db.items.length,${db.items.indexOf(base)})">+ Variation</button>
+ ${db.items.map((a,j)=>j!==i&&parent(a)===base?`<button class="sibling" onclick="details(${j})">${esc(title(a))} · ${money(a.price)} / ${unit(a)}</button>`:'').join('')}`
+ loadPhotos(modal)
+ modal.showModal()
 }
 function controls(i){
- const n=cart[i]||0
- return (n?'<button onclick="change('+i+',-1)">−</button>'+n:'')+'<button onclick="change('+i+',1)" '+(n>=db.items[i].stock?'disabled':'')+'>+</button>'
+ const n=cart[i]||0,p=db.items[i]
+ if(['kg','g','L','mL'].includes(unit(p)))return `<button onclick="measure(${i})" ${p.stock?'':'disabled'}>${n||'Qty'} ${unit(p)}</button>`
+ return (n?'<button onclick="change('+i+',-1)">−</button>'+n:'')+'<button onclick="change('+i+',1)" '+(n>=p.stock?'disabled':'')+'>+</button>'
+}
+function measure(i){
+ const p=db.items[i],u=unit(p),other={kg:'g',g:'kg',L:'mL',mL:'L'}[u]
+ modal.innerHTML=`<form><h2>${esc(title(p))}</h2>${stockStatus(p)}<label>Quantity (0 removes)<input required type="number" min="0" step="any" value="${cart[i]||''}"></label><select><option>${u}</option><option>${other}</option></select><h3></h3><button type="button" onclick="modal.close()">Cancel</button> <button class="primary">Update cart</button></form>`
+ const form=$('form')
+ function quantity(){
+  const n=+$('form input').value*($('form select').value===u?1:step(p)===1?1000:.001)
+  const qty=+n.toFixed(6)
+  if(Math.abs(n-qty)>1e-9)return null
+  return validQty(p,qty)&&qty<=p.stock&&(!qty||amount({...p,qty})>0)?qty:null
+ }
+ form.oninput=()=>{const qty=quantity();$('form h3').textContent=qty===null?'Check stock, quantity and price':money(amount({...p,qty}))}
+ form.onsubmit=e=>{e.preventDefault();const n=quantity();if(n!==null){cart[i]=n;modal.close();list()}}
+ form.oninput()
+ modal.showModal()
 }
 function change(i,d){cart[i]=(cart[i]||0)+d;list()}
-function samples(){
- if(save({...db,items:[['Instant noodles',1600,12],['Coffee sachet',850,24],['Bottled water',1500,5],['Laundry soap',2000,10]].map(([name,price,stock])=>({name,price,stock}))}))render()
+async function samples(){
+ const items=[],canvas=document.createElement('canvas')
+ canvas.width=canvas.height=200
+ const ctx=canvas.getContext('2d')
+ ctx.fillStyle='#ffefd1'
+ ctx.font='110px sans-serif'
+ ctx.textAlign='center'
+ try{
+  for(const [name,price,stock,icon] of [['Instant noodles',1600,12,'🍜'],['Coffee sachet',850,24,'☕'],['Bottled water',1500,5,'💧'],['Laundry soap',2000,10,'🧼']]){
+   ctx.fillRect(0,0,200,200)
+   ctx.fillText(icon,100,140)
+   const photo=uid()
+   await picture(photo,canvas.toDataURL('image/jpeg',.9))
+   items.push({name,price,stock,photo})
+  }
+  if(!db.items.length&&save({...db,items}))return render()
+ }catch{alert('Cannot store sample pictures.')}
+ for(const p of items)await picture(p.photo,null)
 }
-function edit(i=db.items.length){
- const p=db.items[i]
- modal.innerHTML='<form><h2>'+(p?'Edit':'Add')+' product</h2><label>Product name<input name="product" maxlength="70" required value="'+esc(p?.name||'')+'"></label><label>Selling price (₱)<input name="price" type="number" required min=".01" max="999999" step=".01" value="'+(p?p.price/100:'')+'"></label><label>Units in stock<input name="stock" type="number" required min="'+(cart[i]||0)+'" max="999999" value="'+(p?.stock??'')+'"></label><div class="row"><button type="button" onclick="modal.close()">Cancel</button><button class="primary">Save product</button></div></form>'
+function edit(i=db.items.length,baseIndex){
+ const old=db.items[i],base=db.items[baseIndex]||(old?.parent?parent(old):null),p=old||{}
+ const field=(key,label,value='',props='')=>`<label>${label}<input name="${key}" maxlength="70" value="${esc(String(value))}" ${props}></label>`
+ modal.innerHTML=`<form><h2>${old?'Edit':'Add'} ${base?'variation':'product'}</h2>
+ ${field('product','Product name',base?.name||p.name,base?'readonly':'required')}
+ ${field('variant','Variation (flavor, color, etc.)',p.variant)}
+ <div class="row">${field('size','Size',p.size)}<label>Unit<select name="unit" ${cart[i]?'disabled':''}>${units.map(u=>`<option ${unit(old||base||{})===u?'selected':''}>${u}</option>`).join('')}</select></label></div>
+ ${field('attrs','Custom attributes',p.attrs,'placeholder="Brand, material, etc."')}
+ <div class="row">${field('price','Price per unit (₱)',p.price?p.price/100:'','type="number" required min=".01" max="999999" step=".01"')}
+ ${field('stock','Stock quantity',p.stock??'','type="number" required max="999999" min="'+(cart[i]||0)+'"')}</div>
+ <label>Product picture${base?' · defaults to main photo':''}<input type="file" accept="image/*"></label>
+ <div id="preview">${photo(old||base||{})?thumb(old||base):''}</div>
+ <div id="crop" hidden><canvas width="640" height="640"></canvas>
+ ${['Zoom','Horizontal','Vertical'].map((l,j)=>`<label>${l}<input type="range" min="${j?0:1}" max="${j?100:4}" step=".01" value="${j?50:1}"></label>`).join('')}</div>
+ ${base?.photo?'<button type="button" id="inherit">Use main photo</button>':''}
+ <div class="row"><button type="button" onclick="modal.close()">Cancel</button><button class="primary">Save product</button></div></form>`
  modal.showModal()
- $('form').onsubmit=e=>{
- e.preventDefault()
- const f=e.target.elements,name=f.product.value.trim(),items=db.items.slice()
- if(!name||items.some((a,j)=>i!==j&&a.name.toLowerCase()===name.toLowerCase()))return alert('Enter a unique product name.')
- items[i]={name,price:Math.round(f.price.value*100),stock:+f.stock.value}
- if(save({...db,items})){modal.close();render()}
+ modal.scrollTop=0
+ loadPhotos(modal)
+ const form=$('form'),f=form.elements,canvas=$('canvas'),picker=$('form [type=file]'),submit=$('form .primary')
+ f.unit.onchange=()=>f.stock.step=step({unit:f.unit.value})
+ f.unit.onchange()
+ let image,key=p.photo
+ function draw(){
+  const [zoom,x,y]=Array.from(form.querySelectorAll('[type=range]'),el=>+el.value)
+  const {width:w,height:h}=image,s=Math.min(w,h)/zoom
+  const ctx=canvas.getContext("2d")
+  ctx.fillStyle="#fff"
+  ctx.fillRect(0,0,640,640)
+  canvas.getContext('2d').drawImage(image,(w-s)*x/100,(h-s)*y/100,s,s,0,0,640,640)
+ }
+ $('#crop').oninput=draw
+ picker.onchange=async()=>{
+  const file=picker.files[0]
+  if(!file)return
+  submit.disabled=picker.disabled=true
+  const url=URL.createObjectURL(file)
+  try{
+   const img=new Image()
+   img.src=url
+   await img.decode()
+   if(!form.isConnected)return
+   image=img
+   draw()
+   $('#preview').hidden=true
+   $('#crop').hidden=false
+  }catch{alert('Choose a readable image.')}
+  finally{URL.revokeObjectURL(url);submit.disabled=picker.disabled=false;picker.value=''}
+ }
+ if($('#inherit'))$('#inherit').onclick=()=>{
+  image=key=undefined
+  $('#crop').hidden=true
+  $('#preview').hidden=false
+  $('#preview').innerHTML=thumb(base)
+  loadPhotos(modal)
+ }
+ form.onsubmit=async e=>{
+  e.preventDefault()
+  if(submit.disabled)return
+  const name=f.product.value.trim(),items=db.items.slice()
+  const next={...p,id:p.id||uid(),name,unit:f.unit.value,variant:f.variant.value.trim(),size:f.size.value.trim(),attrs:f.attrs.value.trim(),price:Math.round(f.price.value*100),stock:+f.stock.value}
+  if(base){
+   const id=base.id||uid()
+   items[items.indexOf(base)]={...base,id}
+   next.parent=id
+  }else if(items.some((a,j)=>i!==j&&!a.parent&&a.name.toLowerCase()===name.toLowerCase()))return alert('Use a unique name or add a variation from product details.')
+  if(!name||!validQty(next,next.stock))return alert('Check product name and stock quantity.')
+  if(!old&&!image&&!base?.photo)return alert('Choose a product picture first.')
+  if(!base&&p.id)items.forEach((a,j)=>{if(a.parent===p.id)items[j]={...a,name}})
+  items[i]=next
+  const identity=a=>JSON.stringify([a.name,a.variant||'',a.size||'',a.attrs||'',unit(a)]).toLowerCase()
+  if(items.some((a,j)=>i!==j&&identity(a)===identity(next)))return alert('Enter a distinct variation, size, unit or attribute.')
+  submit.disabled=true
+  try{
+   next.photo=image?uid():key
+   if(image)await picture(next.photo,canvas.toDataURL('image/jpeg',.86))
+   if(!form.isConnected||!modal.open||!save({...db,items})){
+    if(image)await picture(next.photo,null)
+    return
+   }
+   modal.close();render()
+   if(p.photo&&!items.some(a=>a.photo===p.photo))picture(p.photo,null).catch(console.warn)
+  }catch{alert('Could not store the picture. Check available space.')}
+  finally{submit.disabled=false}
  }
 }
-function basket(){return db.items.flatMap((p,i)=>cart[i]?[{name:p.name,price:p.price,qty:cart[i]}]:[])}
-function sum(lines){return lines.reduce((n,l)=>n+l.price*l.qty,0)}
+function basket(){return db.items.flatMap((p,i)=>cart[i]?[{name:p.name,variant:p.variant,size:p.size,attrs:p.attrs,unit:unit(p),price:p.price,qty:cart[i]}]:[])}
+function amount(l){return Math.floor(l.qty)*l.price+Math.round(l.price*Math.round((l.qty%1)*1000)/1000)}
+function sum(lines){return lines.reduce((n,l)=>n+amount(l),0)}
 function checkout(){
  const lines=basket(),total=sum(lines)
- modal.innerHTML='<h2>Review sale</h2>'+lines.map(l=>'<div class="line"><b>'+esc(l.name)+' × '+l.qty+'</b>'+money(l.qty*l.price)+'</div>').join('')+'<h2>Total '+money(total)+'</h2><label>Customer for utang<input id="customer" maxlength="70" placeholder="Leave blank for cash"></label><div class="row"><button onclick="modal.close()">Back</button><button class="primary" id="pay">Confirm sale</button></div>'
+ if(!Number.isSafeInteger(total))return alert("Split this sale into smaller transactions.")
+ modal.innerHTML='<h2>Review sale</h2>'+lines.map(l=>'<div class="line"><b>'+esc(title(l))+' × '+l.qty+' '+unit(l)+'</b>'+money(amount(l))+'</div>').join('')+'<h2>Total '+money(total)+'</h2><label>Customer for utang<input id="customer" maxlength="70" placeholder="Leave blank for cash"></label><div class="row"><button onclick="modal.close()">Back</button><button class="primary" id="pay">Confirm sale</button></div>'
  modal.showModal()
  $('#pay').onclick=()=>{
  const customer=document.querySelector("#customer").value.trim()
  if(customer&&!confirm('Charge '+money(total)+' to '+customer+'?'))return
- const items=db.items.map((p,i)=>({...p,stock:p.stock-(cart[i]||0)}))
+ const items=db.items.map((p,i)=>({...p,stock:+(p.stock-(cart[i]||0)).toFixed(3)}))
  if(save({...db,items,sales:[{customer,time:Date.now(),lines,total},...db.sales]})){cart={};modal.close();render()}
  }
 }
@@ -135,10 +325,17 @@ function report(day){
  const credit=sales.reduce((n,s)=>n+(s.customer?s.total:0),0)
  const paid=db.payments.filter(matches).reduce((n,p)=>n+p.amount,0)
  $('#report').innerHTML='<b>Total sales · '+money(cash+credit)+'</b><p>Cash sales '+money(cash)+' · Utang '+money(credit)+'</p><p>Repayments '+money(paid)+'<br>Cash received '+money(cash+paid)+'</p>'
- $('#history').innerHTML=sales.map(s=>'<div class="line"><b>'+(s.customer?'Utang · '+esc(s.customer):'Cash')+'<small>'+new Date(s.time).toLocaleString('en-PH')+'<br>'+s.lines.map(l=>esc(l.name)+' × '+l.qty).join(', ')+'</small></b>'+money(s.total)+'</div>').join('')||'<p>No sales yet.</p>'
+ $('#history').innerHTML=sales.map(s=>'<div class="line"><b>'+(s.customer?'Utang · '+esc(s.customer):'Cash')+'<small>'+new Date(s.time).toLocaleString('en-PH')+'<br>'+s.lines.map(l=>esc(title(l))+' × '+l.qty+' '+unit(l)).join(', ')+'</small></b>'+money(s.total)+'</div>').join('')||'<p>No sales yet.</p>'
 }
-function backup(){
- const data=JSON.stringify(db)
+async function backup(){
+ const snapshot=db,photos={}
+ try{
+  for(const p of snapshot.items)if(p.photo&&!photos[p.photo]){
+   photos[p.photo]=await picture(p.photo)
+   if(!photos[p.photo])throw Error()
+  }
+ }catch{return alert('Cannot export because a picture is unavailable.')}
+ const data=JSON.stringify({...snapshot,schema:2,photos})
  if(window.StoreFiles)return StoreFiles.backup(data)
  const link=document.createElement('a')
  link.href=URL.createObjectURL(new Blob([data],{type:'application/json'}))
@@ -150,14 +347,49 @@ async function restore(file){
  if(!file)return
  try{
   const data=JSON.parse(await file.text())
+  if(data.schema>2)throw Error()
+  data.payments??=[]
   const name=s=>typeof s==='string'&&s.trim()&&s.length<=70
   const positive=n=>Number.isSafeInteger(n)&&n>0
-  const product=p=>name(p.name)&&positive(p.price)&&p.price<=99999900
-  if(!data.items.every(p=>product(p)&&Number.isInteger(p.stock)&&p.stock>=0&&p.stock<=999999)
-   ||!data.sales.every(s=>positive(s.time)&&(!s.customer||name(s.customer))&&positive(s.total)&&s.lines.every(l=>product(l)&&positive(l.qty))&&sum(s.lines)===s.total)
+  const validId=s=>typeof s==='string'&&/^[a-f0-9]{32}$/.test(s)
+  const product=p=>name(p.name)&&positive(p.price)&&p.price<=99999900&&units.includes(unit(p))&&[p.variant,p.attrs,p.size].every(v=>v==null||v===''||name(v))
+  const ids=new Map()
+  for(const p of data.items){
+   if(!product(p)||!validQty(p,p.stock)||p.photo!=null&&!validId(p.photo))throw Error()
+   if(p.id!=null){
+    if(!validId(p.id)||ids.has(p.id))throw Error()
+    ids.set(p.id,p)
+   }
+  }
+  if(data.items.some(p=>p.parent!=null&&(!ids.has(p.parent)||ids.get(p.parent).parent))
+   ||!data.sales.every(s=>positive(s.time)&&(!s.customer||name(s.customer))&&positive(s.total)&&s.lines.every(l=>product(l)&&validQty(l,l.qty)&&l.qty>0)&&sum(s.lines)===s.total)
    ||!data.payments.every(p=>positive(p.amount)&&name(p.name)&&positive(p.time))
    ||accounts(data).some(a=>a.due<0))throw Error()
-  if(confirm('Replace all current records with '+data.items.length+' products and '+data.sales.length+' sales?')&&save(data)){cart={};render()}
+  const keys=new Set(data.items.map(p=>p.photo).filter(Boolean))
+  for(const k of keys){
+   const src=data.photos?.[k]
+   if(typeof src!=='string'||!src.startsWith('data:image/jpeg;base64,'))throw Error()
+   const img=new Image()
+   img.src=src
+   await img.decode()
+  }
+  if(!confirm('Replace all current records with '+data.items.length+' products and '+data.sales.length+' sales?'))return
+  const previous=new Set(db.items.map(p=>p.photo).filter(Boolean)),mapping=new Map()
+  try{
+   for(const k of keys){
+    const id=uid()
+    await picture(id,data.photos[k])
+    mapping.set(k,id)
+   }
+   for(const p of data.items)if(p.photo)p.photo=mapping.get(p.photo)
+   delete data.photos
+   if(!save(data))throw Error()
+  }catch(error){
+   for(const id of mapping.values())await picture(id,null)
+   throw error
+  }
+  cart={};render()
+  for(const k of previous)picture(k,null).catch(console.warn)
  }catch{alert('Unable to read a valid SariSync backup.')}
 }
 window.onstorage=e=>{if(e.key==='sari-v1')location.reload()}
@@ -165,7 +397,3 @@ render()
 if(!window.StoreFiles&&location.protocol!=='file:'&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js')
 </script>
 </html>
-
-
-
-

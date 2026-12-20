@@ -34,7 +34,7 @@ public class MainActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView view,ValueCallback<android.net.Uri[]> cb,FileChooserParams params){
                 if(picker!=null) picker.onReceiveValue(null);
                 picker=cb;
-                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),2);
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(java.util.Arrays.asList(params.getAcceptTypes()).contains("image/*") ? "image/*" : "*/*").addCategory(Intent.CATEGORY_OPENABLE),2);
                 return true;
             }
         });
