@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setUserAgentString(settings.getUserAgentString()+" SariSync/1.2.0 (github.com/nhickjonel-ctrl/SariSync)");
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         web.setWebViewClient(new WebViewClient(){
@@ -39,6 +40,15 @@ public class MainActivity extends Activity {
             }
         });
         web.addJavascriptInterface(new Object(){
+            @JavascriptInterface public void scan(){
+                runOnUiThread(()->{
+                    Intent intent=new Intent(MainActivity.this,com.journeyapps.barcodescanner.CaptureActivity.class)
+                        .setAction("com.google.zxing.client.android.SCAN")
+                        .putExtra("SCAN_FORMATS","EAN_13,EAN_8,UPC_A,UPC_E,CODE_128,CODE_39,ITF")
+                        .putExtra("PROMPT_MESSAGE","Center the barcode inside the frame");
+                    startActivityForResult(intent,3);
+                });
+            }
             @JavascriptInterface public void backup(String data){
                 runOnUiThread(()->{
                     pending=data;
@@ -58,6 +68,11 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==3){
+            String code=result==RESULT_OK && data!=null ? data.getStringExtra("SCAN_RESULT") : null;
+            web.evaluateJavascript("scanned("+org.json.JSONObject.quote(code)+")",null);
+            return;
+        }
         if(request==2 && picker!=null){
             picker.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));
             picker=null;

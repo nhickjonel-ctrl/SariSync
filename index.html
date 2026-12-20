@@ -54,27 +54,141 @@ dialog{overflow-wrap:anywhere;max-height:90vh}
 dialog img,canvas{display:block;max-width:300px;margin:auto;height:auto}
 .sibling{width:100%;margin-top:8px}
 @media(prefers-reduced-motion:no-preference){button{transition:transform .15s}button:active{transform:scale(.96)}dialog[open]{animation:appear .16s ease-out}@keyframes appear{from{opacity:0;transform:translateY(10px)}}}
+#store{max-width:46%;font-size:14px;overflow-wrap:anywhere}
+.row label{min-width:0}
+.row button{overflow-wrap:normal}
+#crop summary{padding:10px 0;font-weight:bold;cursor:pointer}
+.scanbar input{margin:0;min-width:0}
+.scanbar{margin-bottom:8px}
+.increments{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:12px}
+.increments button{flex:auto;padding:12px 7px}
+.restock img,.restock .initial{width:96px;margin:0}
+.restock{justify-content:flex-start;margin-bottom:15px}
+#lookup,#scanNote{margin-bottom:8px;overflow-wrap:anywhere}
+#preview img,#crop canvas{max-width:176px}
 </style>
-<header><span><svg class="logo" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10v11h18V10M4 3h16l3 7q-3 5-7 0-4 5-8 0-4 5-7 0zM9 21v-6h6v6"/></svg>SariSync</span><small>● On this device</small></header>
+<header><span><svg class="logo" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10v11h18V10M4 3h16l3 7q-3 5-7 0-4 5-8 0-4 5-7 0zM9 21v-6h6v6"/></svg>SariSync</span><button id="store" onclick="manageStores()"></button></header>
 <section id="stats"></section>
 <nav><button>Sell</button><button>Inventory</button><button>Sales</button><button>Utang</button></nav>
 <main></main><footer></footer><dialog></dialog>
 <script>
 const $=s=>document.querySelector(s), modal=$('dialog')
-let db=JSON.parse(localStorage.getItem('sari-v1')||'{"items":[],"sales":[]}'),cart={},tab=0
+const stores=JSON.parse(localStorage.getItem('sari-stores')||'[{"id":"sari-v1","name":"My store"}]')
+let active=stores.find(s=>s.id===localStorage.getItem('sari-active'))||stores[0]
+function readStore(){
+ return JSON.parse(localStorage.getItem(active.id)||'{"items":[],"sales":[],"payments":[]}')
+}
+let db=readStore(),cart={},tab=0
+function manageStores(){
+ modal.innerHTML=`<h2>Stores on this device</h2>
+ ${stores.map((s,i)=>`<button class="sibling ${s===active?'primary':''}" onclick="chooseStore(${i})">${esc(s.name)}${s===active?' ✓':''}</button>`).join('')}
+ <form><h3>Store name</h3><input required maxlength="45" placeholder="Enter a store name">
+ <button>+ New store</button> <button value="rename">Rename current</button></form>
+ <p><small>Each store has its own products, sales, utang and backups. Switching clears the cart.</small></p>
+ <button onclick="modal.close()">Close</button>`
+ modal.showModal()
+ $('form').onsubmit=e=>{
+  e.preventDefault()
+  const name=$('form input').value.trim()
+  if(!name||stores.some(s=>s.name.toLowerCase()===name.toLowerCase()))return alert('Choose a unique store name.')
+  const rename=e.submitter?.value==='rename'
+  const next=rename?stores.map(s=>s===active?{...s,name}:s):[...stores,{name,id:'store-'+uid()}]
+  try{localStorage.setItem('sari-stores',JSON.stringify(next))}
+  catch{return alert('Unable to save store. Check device storage.')}
+  const current=stores.indexOf(active)
+  stores.splice(0,stores.length,...next)
+  active=stores[current]
+  if(rename){modal.close();render()}else chooseStore(stores.length-1)
+ }
+}
+function chooseStore(i){
+ if(stores[i]!==active){
+  if(basket().length&&!confirm('Clear this cart and switch stores?'))return manageStores()
+  localStorage.setItem('sari-active',stores[i].id)
+  active=stores[i]
+  db=readStore()
+  db.payments??=[]
+  cart={}
+  tab=1
+ }
+ modal.close()
+ render()
+}
+const validCode=code=>typeof code==='string'&&/^[0-9A-Za-z._-]{1,64}$/.test(code)
+const canonical=code=>/^0?\d{12}$/.test(code)?code.padStart(13,'0'):code
+const findCode=code=>db.items.findIndex(p=>p.barcode&&canonical(p.barcode)===canonical(code))
+let scanTarget=null
+function scan(field){
+ if(scanTarget)return
+ scanTarget=field
+ if(window.StoreFiles?.scan)StoreFiles.scan()
+ else{
+  scanTarget=null
+  field.focus()
+  field.placeholder='Enter barcode or use USB scanner'
+ }
+}
+function scanned(code){
+ const field=scanTarget
+ scanTarget=null
+ if(!field?.isConnected)return
+ if(!code)return
+ field.value=code.trim()
+ field.dispatchEvent(new Event('input'))
+ if(field.id==='scanCode')lookupCode()
+ else field.dispatchEvent(new Event('change'))
+}
+function lookupCode(){
+ const input=$('#scanCode'),code=input.value.trim()
+ if(!validCode(code))return alert('Enter a valid barcode number.')
+ input.value=''
+ const i=findCode(code),p=db.items[i]
+ if(!p)return edit(db.items.length,undefined,code)
+ if(tab===1)return restock(i)
+ if(['kg','g','L','mL'].includes(unit(p))&&p.stock)return measure(i)
+ const full=(cart[i]||0)>=p.stock
+ if(!full)change(i,1)
+ $('#scanNote').textContent=title(p)+' · '+(full?'No more stock available':cart[i]+' in cart · '+money(p.price)+' each')
+}
+function restock(i){
+ const p=db.items[i]
+ modal.innerHTML=`<form><div class="row"><h2>${esc(title(p))}</h2><button type="button" onclick="edit(${i})">Edit</button></div>
+ <div class="row restock">${thumb(p)}<b>${esc(p.barcode)}<br>Current stock: ${p.stock} ${unit(p)}</b></div>
+ <label>Selling price (₱)<input name="price" type="number" inputmode="decimal" min=".01" max="999999" step=".01" required value="${p.price/100}"></label>
+ <div class="increments">${[1,5,10,12,24].map(n=>`<button type="button">+${n}</button>`).join('')}</div>
+ <label>Quantity to add<input name="add" type="number" inputmode="${step(p)===1?'numeric':'decimal'}" required min="0" max="${999999-p.stock}" step="${step(p)}" value="0"></label>
+ <h3 id="after"></h3><div class="row"><button type="button" onclick="modal.close()">Cancel</button><button class="primary">Update stock</button></div></form>`
+ loadPhotos(modal)
+ const form=$('form'),f=form.elements
+ const total=()=>+(p.stock+Number(f.add.value)).toFixed(3)
+ form.oninput=()=>$('#after').textContent='New stock: '+total()+' '+unit(p)
+ form.querySelectorAll('.increments button').forEach(b=>b.onclick=()=>{
+  f.add.value=+(Number(f.add.value)+Number(b.textContent)).toFixed(3)
+  form.oninput()
+ })
+ form.onsubmit=e=>{
+  e.preventDefault()
+  const items=db.items.slice()
+  items[i]={...p,stock:total(),price:Math.round(f.price.value*100)}
+  if(validQty(p,total())&&save({...db,items})){modal.close();render();$('#scanNote').textContent=title(p)+' · '+total()+' '+unit(p)+' in stock'}
+ }
+ form.oninput()
+ modal.showModal()
+}
 const money=n=>'₱'+(n/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2})
 const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 function save(next){
- try{localStorage.setItem('sari-v1',JSON.stringify({...next,schema:2}))}
+ try{localStorage.setItem(active.id,JSON.stringify({...next,schema:2}))}
  catch{alert('Unable to save. Check device storage.');return false}
  db=next;return true
 }
 db.payments??=[]
 function render(){
+ $('#store').textContent=active.name+' ▾'
  const today=db.sales.filter(s=>new Date(s.time).toDateString()===new Date().toDateString())
  $('#stats').innerHTML='Sales today<strong>'+money(today.reduce((n,s)=>n+s.total,0))+'</strong><div class="row"><span>'+today.length+' transaction'+(today.length===1?'':'s')+'</span><span>'+db.items.filter(p=>p.stock<=5).length+' low stock</span></div>'
  document.querySelectorAll('nav button').forEach((b,i)=>{b.classList.toggle('active',i===tab);b.onclick=()=>{tab=i;render()}})
- $('main').innerHTML='<div class="row"><h2>'+['Products','Inventory','Sales history','Utang'][tab]+'</h2>'+(tab===1?'<button onclick="edit()">+ Product</button>':'')+'</div>'+(tab<2&&db.items.length?'<input type="search" placeholder="Search products" oninput="list()">':'')+'<div id="list"></div>'
+ $('main').innerHTML='<div class="row"><h2>'+['Products','Inventory','Sales history','Utang'][tab]+'</h2>'+(tab===1?'<button onclick="edit()">+ Product</button>':'')+'</div>'+(tab<2?`<div class="row scanbar"><button class="primary" onclick="scan($('#scanCode'))">Scan</button><input id="scanCode" inputmode="numeric" autocomplete="off" maxlength="64" placeholder="Barcode number" onkeydown="if(event.key==='Enter'){event.preventDefault();lookupCode()}"><button onclick="lookupCode()">Go</button></div><small id="scanNote" role="status"></small>`:'')+(tab<2&&db.items.length?'<input type="search" placeholder="Search products" oninput="list()">':'')+'<div id="list"></div>'
  list()
 }
 const units=['pc','g','kg','pack','bottle','box','sachet','mL','L']
@@ -122,8 +236,8 @@ function stockStatus(p){
 function list(){
  observer.disconnect()
  if(tab>=2){backupAndReports();return}
- const q=$('main input')?.value.trim().toLowerCase()||''
- const cards=db.items.map((p,i)=>!(title(p)+' '+unit(p)).toLowerCase().includes(q)?'':`
+ const q=$('main input[type=search]')?.value.trim().toLowerCase()||''
+ const cards=db.items.map((p,i)=>!(title(p)+' '+unit(p)+' '+(p.barcode||'')).toLowerCase().includes(q)?'':`
  <article>
  <button class="details" onclick="details(${i})">${thumb(p)}
  <span>${esc(title(p))}${stockStatus(p)}<strong>${money(p.price)} / ${unit(p)}</strong></span></button>
@@ -137,7 +251,8 @@ function list(){
 }
 function details(i){
  const p=db.items[i],base=parent(p)
- modal.innerHTML=`<button style="float:right" onclick="modal.close()">Close</button><h2>${esc(title(p))}</h2>${thumb(p)}${stockStatus(p)}
+ modal.innerHTML=`<button style="float:right" onclick="modal.close()">Close</button><h2>${esc(title(p))}</h2><small>${esc(p.barcode||'')}</small>${thumb(p)}${stockStatus(p)}
+ ${p.source==='Open Food Facts'?'<small>Open Food Facts contributors · Data ODbL · Images CC BY-SA 3.0</small>':''}
  <h3>${money(p.price)} / ${unit(p)}</h3>
  <button onclick="edit(${i})">Edit</button> <button class="primary" onclick="edit(db.items.length,${db.items.indexOf(base)})">+ Variation</button>
  ${db.items.map((a,j)=>j!==i&&parent(a)===base?`<button class="sibling" onclick="details(${j})">${esc(title(a))} · ${money(a.price)} / ${unit(a)}</button>`:'').join('')}`
@@ -166,6 +281,7 @@ function measure(i){
 }
 function change(i,d){cart[i]=(cart[i]||0)+d;list()}
 async function samples(){
+ const destination=active
  const items=[],canvas=document.createElement('canvas')
  canvas.width=canvas.height=200
  const ctx=canvas.getContext('2d')
@@ -180,28 +296,32 @@ async function samples(){
    await picture(photo,canvas.toDataURL('image/jpeg',.9))
    items.push({name,price,stock,photo})
   }
-  if(!db.items.length&&save({...db,items}))return render()
+  if(destination===active&&!db.items.length&&save({...db,items}))return render()
  }catch{alert('Cannot store sample pictures.')}
  for(const p of items)await picture(p.photo,null)
 }
-function edit(i=db.items.length,baseIndex){
+function edit(i=db.items.length,baseIndex,scannedCode=''){
  const old=db.items[i],base=db.items[baseIndex]||(old?.parent?parent(old):null),p=old||{}
  const field=(key,label,value='',props='')=>`<label>${label}<input name="${key}" maxlength="70" value="${esc(String(value))}" ${props}></label>`
  modal.innerHTML=`<form><h2>${old?'Edit':'Add'} ${base?'variation':'product'}</h2>
+ <div class="row"><label>Barcode number<input name="barcode" inputmode="numeric" maxlength="64" autocomplete="off" value="${esc(p.barcode||scannedCode)}"></label><button type="button" onclick="scan(this.form.elements.barcode)">Scan</button></div>
+ <small id="lookup" role="status"></small>
+ <div id="preview">${photo(old||base||{})?thumb(old||base):''}</div>
+ <div id="crop" hidden><canvas width="640" height="640"></canvas><details><summary>Adjust crop</summary>
+ ${['Zoom','Horizontal','Vertical'].map((l,j)=>`<label>${l}<input type="range" min="${j?0:1}" max="${j?100:4}" step=".01" value="${j?50:1}"></label>`).join('')}</details></div>
+
  ${field('product','Product name',base?.name||p.name,base?'readonly':'required')}
  ${field('variant','Variation (flavor, color, etc.)',p.variant)}
  <div class="row">${field('size','Size',p.size)}<label>Unit<select name="unit" ${cart[i]?'disabled':''}>${units.map(u=>`<option ${unit(old||base||{})===u?'selected':''}>${u}</option>`).join('')}</select></label></div>
  ${field('attrs','Custom attributes',p.attrs,'placeholder="Brand, material, etc."')}
- <div class="row">${field('price','Price per unit (₱)',p.price?p.price/100:'','type="number" required min=".01" max="999999" step=".01"')}
- ${field('stock','Stock quantity',p.stock??'','type="number" required max="999999" min="'+(cart[i]||0)+'"')}</div>
+ <div class="row">${field('price','Price per unit (₱)',p.price?p.price/100:'','type="number" inputmode="decimal" required min=".01" max="999999" step=".01"')}
+ ${field('stock','Stock quantity',p.stock??'','type="number" inputmode="decimal" required max="999999" min="'+(cart[i]||0)+'"')}</div>
  <label>Product picture${base?' · defaults to main photo':''}<input type="file" accept="image/*"></label>
- <div id="preview">${photo(old||base||{})?thumb(old||base):''}</div>
- <div id="crop" hidden><canvas width="640" height="640"></canvas>
- ${['Zoom','Horizontal','Vertical'].map((l,j)=>`<label>${l}<input type="range" min="${j?0:1}" max="${j?100:4}" step=".01" value="${j?50:1}"></label>`).join('')}</div>
  ${base?.photo?'<button type="button" id="inherit">Use main photo</button>':''}
  <div class="row"><button type="button" onclick="modal.close()">Cancel</button><button class="primary">Save product</button></div></form>`
  modal.showModal()
  modal.scrollTop=0
+ if(scannedCode)document.activeElement.blur()
  loadPhotos(modal)
  const form=$('form'),f=form.elements,canvas=$('canvas'),picker=$('form [type=file]'),submit=$('form .primary')
  f.unit.onchange=()=>f.stock.step=step({unit:f.unit.value})
@@ -216,9 +336,80 @@ function edit(i=db.items.length,baseIndex){
   canvas.getContext('2d').drawImage(image,(w-s)*x/100,(h-s)*y/100,s,s,0,0,640,640)
  }
  $('#crop').oninput=draw
+ let request,manualPhoto=false,imported=false
+ const note=$('#lookup')
+ async function identify(){
+  const code=f.barcode.value.trim()
+  request?.abort()
+  note.textContent=''
+  if(!code)return
+  if(!validCode(code)){note.textContent='Invalid barcode.';return}
+  const match=findCode(code)
+  if(match!==-1&&match!==i){
+   note.textContent='Already assigned to '+title(db.items[match])+'. '
+   const open=document.createElement('button')
+   open.type='button'
+   open.textContent='Open stock'
+   open.onclick=()=>restock(match)
+   note.append(open)
+   return
+  }
+  if(old||base||!/^([0-9]{8}|[0-9]{12,14})$/.test(code))return
+  if(!navigator.onLine){note.textContent='Offline · Enter product details below.';return}
+  request=new AbortController()
+  const current=request,timer=setTimeout(()=>current.abort(),6500)
+  const live=()=>form.isConnected&&modal.open&&request===current&&f.barcode.value.trim()===code
+  note.textContent='Looking up barcode on Open Food Facts…'
+  const get=async url=>{
+   const response=await fetch(url,{signal:current.signal,credentials:'omit',referrerPolicy:'no-referrer'})
+   if(!response.ok)throw Error()
+   return response
+  }
+  let found=false
+  try{
+   const response=await get('https://world.openfoodfacts.org/api/v2/product/'+code+'.json?fields=product_name,product_name_en,brands,quantity,image_front_url')
+   const {product}=await response.json()
+   if(!live())return
+   if(!product)throw Error()
+   found=imported=true
+   for(const [field,value] of [[f.product,product.product_name_en||product.product_name],[f.size,product.quantity],[f.attrs,product.brands]]){
+    if(!field.value&&typeof value==='string'){
+     field.value=value.slice(0,70)
+     field.dataset.auto=field.value
+    }
+   }
+   note.textContent='Open Food Facts · Check details and enter your price and stock.'
+   if(!manualPhoto&&/^https:\/\/images\.openfoodfacts\.org\//.test(product.image_front_url)){
+    const response=await get(product.image_front_url)
+    const url=URL.createObjectURL(await response.blob())
+    try{
+     const img=new Image()
+     img.src=url
+     await img.decode()
+     if(live()&&!manualPhoto){image=img;draw();$('#crop').hidden=false;$('#preview').hidden=true}
+    }finally{URL.revokeObjectURL(url)}
+   }
+  }catch{
+   if(live())note.textContent=found?'Open Food Facts · Add your own photo.':'No lookup result · Enter product details below.'
+  }finally{clearTimeout(timer)}
+ }
+ f.barcode.oninput=()=>{
+  request?.abort()
+  imported=false
+  note.textContent=''
+  for(const field of [f.product,f.size,f.attrs]){
+   if(field.dataset.auto===field.value)field.value=''
+   delete field.dataset.auto
+  }
+  if(!manualPhoto&&image){image=null;$('#crop').hidden=true;$('#preview').hidden=false}
+ }
+ f.barcode.onchange=identify
+ f.barcode.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();f.barcode.blur()}}
+ if(scannedCode)identify()
  picker.onchange=async()=>{
   const file=picker.files[0]
   if(!file)return
+  manualPhoto=true
   submit.disabled=picker.disabled=true
   const url=URL.createObjectURL(file)
   try{
@@ -227,6 +418,7 @@ function edit(i=db.items.length,baseIndex){
    await img.decode()
    if(!form.isConnected)return
    image=img
+   $('#crop details').open=true
    draw()
    $('#preview').hidden=true
    $('#crop').hidden=false
@@ -245,6 +437,14 @@ function edit(i=db.items.length,baseIndex){
   if(submit.disabled)return
   const name=f.product.value.trim(),items=db.items.slice()
   const next={...p,id:p.id||uid(),name,unit:f.unit.value,variant:f.variant.value.trim(),size:f.size.value.trim(),attrs:f.attrs.value.trim(),price:Math.round(f.price.value*100),stock:+f.stock.value}
+  const barcode=f.barcode.value.trim()
+  if(barcode){
+   if(!validCode(barcode))return alert('Enter a valid barcode.')
+   const existing=findCode(barcode)
+   if(existing!==-1&&existing!==i)return alert('This barcode already belongs to '+title(items[existing])+'.')
+   next.barcode=barcode
+   if(imported)next.source="Open Food Facts"
+  }else delete next.barcode
   if(base){
    const id=base.id||uid()
    items[items.indexOf(base)]={...base,id}
@@ -328,14 +528,14 @@ function report(day){
  $('#history').innerHTML=sales.map(s=>'<div class="line"><b>'+(s.customer?'Utang · '+esc(s.customer):'Cash')+'<small>'+new Date(s.time).toLocaleString('en-PH')+'<br>'+s.lines.map(l=>esc(title(l))+' × '+l.qty+' '+unit(l)).join(', ')+'</small></b>'+money(s.total)+'</div>').join('')||'<p>No sales yet.</p>'
 }
 async function backup(){
- const snapshot=db,photos={}
+ const snapshot=db,storeName=active.name,photos={}
  try{
   for(const p of snapshot.items)if(p.photo&&!photos[p.photo]){
    photos[p.photo]=await picture(p.photo)
    if(!photos[p.photo])throw Error()
   }
  }catch{return alert('Cannot export because a picture is unavailable.')}
- const data=JSON.stringify({...snapshot,schema:2,photos})
+ const data=JSON.stringify({...snapshot,schema:2,storeName,photos})
  if(window.StoreFiles)return StoreFiles.backup(data)
  const link=document.createElement('a')
  link.href=URL.createObjectURL(new Blob([data],{type:'application/json'}))
@@ -346,6 +546,7 @@ async function backup(){
 async function restore(file){
  if(!file)return
  try{
+  const destination=active,original=db
   const data=JSON.parse(await file.text())
   if(data.schema>2)throw Error()
   data.payments??=[]
@@ -353,8 +554,12 @@ async function restore(file){
   const positive=n=>Number.isSafeInteger(n)&&n>0
   const validId=s=>typeof s==='string'&&/^[a-f0-9]{32}$/.test(s)
   const product=p=>name(p.name)&&positive(p.price)&&p.price<=99999900&&units.includes(unit(p))&&[p.variant,p.attrs,p.size].every(v=>v==null||v===''||name(v))
-  const ids=new Map()
+  const ids=new Map(),codes=new Set()
   for(const p of data.items){
+   if(p.barcode!=null){
+    if(!validCode(p.barcode)||codes.has(canonical(p.barcode)))throw Error()
+    codes.add(canonical(p.barcode))
+   }
    if(!product(p)||!validQty(p,p.stock)||p.photo!=null&&!validId(p.photo))throw Error()
    if(p.id!=null){
     if(!validId(p.id)||ids.has(p.id))throw Error()
@@ -373,7 +578,7 @@ async function restore(file){
    img.src=src
    await img.decode()
   }
-  if(!confirm('Replace all current records with '+data.items.length+' products and '+data.sales.length+' sales?'))return
+  if(destination!==active||!confirm('Replace records in '+active.name+' from '+(data.storeName||'backup')+' with '+data.items.length+' products and '+data.sales.length+' sales?'))return
   const previous=new Set(db.items.map(p=>p.photo).filter(Boolean)),mapping=new Map()
   try{
    for(const k of keys){
@@ -382,7 +587,9 @@ async function restore(file){
     mapping.set(k,id)
    }
    for(const p of data.items)if(p.photo)p.photo=mapping.get(p.photo)
+   delete data.storeName
    delete data.photos
+   if(destination!==active||original!==db)throw Error()
    if(!save(data))throw Error()
   }catch(error){
    for(const id of mapping.values())await picture(id,null)
@@ -392,7 +599,7 @@ async function restore(file){
   for(const k of previous)picture(k,null).catch(console.warn)
  }catch{alert('Unable to read a valid SariSync backup.')}
 }
-window.onstorage=e=>{if(e.key==='sari-v1')location.reload()}
+window.onstorage=e=>{if(e.key===active.id||e.key==='sari-stores')location.reload()}
 render()
 if(!window.StoreFiles&&location.protocol!=='file:'&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js')
 </script>
